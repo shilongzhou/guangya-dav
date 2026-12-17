@@ -4,15 +4,15 @@
 
 ```
 dist/
-├── guangya-dav-1.0.15-all.fpk        # x86 / ARM 通用
-└── guangya-dav-1.0.15-all.fpk.sha256
+├── guangya-dav-1.0.19-all.fpk        # x86 / ARM 通用
+└── guangya-dav-1.0.19-all.fpk.sha256
 ```
 
-> **这是通用包（x86 / ARM 均可），直接用 `guangya-dav-1.0.15-all.fpk` 即可，不再需要区分平台。**
+> **这是通用包（x86 / ARM 均可），直接用 `guangya-dav-1.0.19-all.fpk` 即可，不再需要区分平台。**
 >
 > 通用包依据：飞牛官方 manifest 文档规定 `platform=all` 表示同时支持 x86 与 ARM，**仅当应用包不含特定架构二进制时使用**（https://developer.fnnas.com/docs/core-concepts/manifest/）。本应用包内只有 JS/HTML/CSS/PNG 与 shell 脚本，无任何 ELF 二进制；Node.js v22 由飞牛应用中心按设备架构独立安装。实测 1.0.9 的 x86 包与 arm 包逐文件对比只有 manifest 的 `platform` 一行不同，`app.tgz` 字节完全一致。
 >
-> 1.0.8 新增「手机号登录自动获取 Token」；1.0.9 修复 DAV 列目录 500（PROPFIND 失败）；1.0.10 把双平台包合并为通用包；1.0.11 修复「升级后配置/token 被重置」；1.0.12 修复「能看到文件夹但打不开文件」——下载直链接口返回字段 `signedURL` 未被识别，导致 GET 500；1.0.13 补齐上传链路字段白名单——OSS 凭证兼容顶层字段/creds、endpoint 补 https 回退、上传完成改以 `data.fileId` 判据、支持秒传 code=156，并让 refresh 识别 `error` 错误信封；**1.0.14 维护者/发布者链接指向 GitHub 仓库地址**；**1.0.15 修复 302 直连的两次性能/功能问题——响应 `Content-Length` 误用文件大小导致客户端空等 keep-alive 超时（每次 GET 白等 ~6 秒），以及把 Range 塞进 CDN 签名 URL 破坏签名导致拖动播放返回 0 字节；修复后 302 从 6 秒降到毫秒级、Range 正常返回 206**。旧包仍保留在 `dist/` 供回退。
+> 1.0.8 新增「手机号登录自动获取 Token」；1.0.9 修复 DAV 列目录 500（PROPFIND 失败）；1.0.10 把双平台包合并为通用包；1.0.11 修复「升级后配置/token 被重置」；1.0.12 修复「能看到文件夹但打不开文件」——下载直链接口返回字段 `signedURL` 未被识别，导致 GET 500；1.0.13 补齐上传链路字段白名单——OSS 凭证兼容顶层字段/creds、endpoint 补 https 回退、上传完成改以 `data.fileId` 判据、支持秒传 code=156，并让 refresh 识别 `error` 错误信封；**1.0.14 维护者/发布者链接指向 GitHub 仓库地址**；**1.0.16 修复 302 直连的两次性能/功能问题——响应 `Content-Length` 误用文件大小导致客户端空等 keep-alive 超时（每次 GET 白等 ~6 秒），以及把 Range 塞进 CDN 签名 URL 破坏签名导致拖动播放返回 0 字节；修复后 302 从 6 秒降到毫秒级、Range 正常返回 206**；**1.0.17 修复写入后新文件在缓存周期内不可见、DELETE 报 404（PUT/MKCOL 用父节点 fileId 显式清目录列表缓存），并对齐 OpenList 官方驱动的 token 更新方式——`refresh()` 加并发保护（并发 401 只刷新一次，避免踩踏轮换的 refresh_token）、token 临近过期时请求前主动刷新且过期时间持久化到配置（重启后仍生效），避免每次访问文件 token 失败**；**1.0.18 修复两处会把上述 token 优化悄悄抵消的持久化问题——飞牛配置回调全量重写 config 时保留 `tokenExpiresAt`（`guard.sh`），且 UI 保存无关配置不再把内存里已刷新的 token 回滚成磁盘旧值（`saveConfig` 改为仅提交新凭证时才覆盖）；**1.0.19 补齐最后两处——短信登录落盘补上 `tokenExpiresAt`（与 refresh 回写共用补丁），且 token 回写默认开启（`refreshWriteBack` 缺省 true，仅只读挂载需显式设 false），刷新后的新 token 默认落盘、重启后直接用最新凭证**。旧包仍保留在 `dist/` 供回退。
 
 ---
 

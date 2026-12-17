@@ -39,6 +39,63 @@ CRLF_EXTS = {".json", ".md"}
 CRLF_NAMES = {"config", "resource", "privilege"}
 
 
+def read_version() -> str:
+    """唯一版本真源：项目根目录 package.json 的 version 字段。
+
+    其它位置（manifest / app package.json / README / FPK_INSTALL 的包名）
+    全部由 sync_version_files() 在打包时自动同步，禁止手工各处修改。
+    """
+    import json
+    p = ROOT / "package.json"
+    try:
+        v = json.loads(p.read_text(encoding="utf-8")).get("version", "")
+    except Exception as e:
+        raise SystemExit(f"读取 {p} 的 version 失败: {e}")
+    if not v or not re.fullmatch(r"\d+\.\d+\.\d+", v):
+        raise SystemExit(f"package.json 的 version 非法: {v!r}（应为 x.y.z）")
+    return v
+
+
+def sync_version_files(version: str) -> None:
+    """把根 package.json 的版本同步到所有"当前版本"位置。
+
+    只改当前值标记，不动历史记录（TROUBLESHOOTING 版本表、
+    FPK_INSTALL 变更说明、DAV_BENCH_REPORT 的历史描述保持原样）。
+    """
+    # 1) app/package.json（运行实例通过它显示版本）
+    app_pkg = FPK_DIR / "app" / "package.json"
+    if app_pkg.is_file():
+        txt = app_pkg.read_text(encoding="utf-8")
+        new = re.sub(r'("version"\s*:\s*")\d+\.\d+\.\d+(")', rf"\g<1>{version}\g<2>", txt, count=1)
+        if new != txt:
+            app_pkg.write_text(new, encoding="utf-8")
+
+    # 2) manifest 源文件（manifest_bytes 也会注入，这里同步源文件保持一致）
+    mf = FPK_DIR / "manifest"
+    if mf.is_file():
+        txt = mf.read_text(encoding="utf-8")
+        new = re.sub(r"(?m)^(version\s*=\s*)\d+\.\d+\.\d+\s*$", rf"\g<1>{version}", txt, count=1)
+        if new != txt:
+            mf.write_text(new, encoding="utf-8")
+
+    # 3) README「当前版本」行 + 两处包名
+    readme = ROOT / "README.md"
+    if readme.is_file():
+        txt = readme.read_text(encoding="utf-8")
+        new = re.sub(r"(\*\*当前版本\*\*：)\d+\.\d+\.\d+", rf"\g<1>{version}", txt)
+        new = re.sub(r"guangya-dav-\d+\.\d+\.\d+-all\.fpk", f"guangya-dav-{version}-all.fpk", new)
+        if new != txt:
+            readme.write_text(new, encoding="utf-8")
+
+    # 4) FPK_INSTALL 的包名/文件名（仅形如 guangya-dav-x.y.z-all.fpk 的当前包名）
+    inst = ROOT / "FPK_INSTALL.md"
+    if inst.is_file():
+        txt = inst.read_text(encoding="utf-8")
+        new = re.sub(r"guangya-dav-\d+\.\d+\.\d+-all\.fpk", f"guangya-dav-{version}-all.fpk", txt)
+        if new != txt:
+            inst.write_text(new, encoding="utf-8")
+
+
 def md5(data: bytes) -> str:
     return hashlib.md5(data).hexdigest()
 
@@ -203,14 +260,10 @@ def verify(fp: Path, platform: str, version: str) -> dict:
 
 
 def main() -> None:
-    version = ""
-    for line in (FPK_DIR / "manifest").read_text(encoding="utf-8").splitlines():
-        m = re.match(r"\s*version\s*=\s*(\S+)", line)
-        if m:
-            version = m.group(1)
-            break
-    if not version:
-        raise SystemExit("manifest 中找不到 version")
+    # 唯一真源：根 package.json；打包时自动同步到所有"当前版本"位置
+    version = read_version()
+    sync_version_files(version)
+    print(f"[version] 单一来源 package.json = {version}，已同步 manifest / app package.json / README / FPK_INSTALL")
 
     stage = stage_app()
     app_tgz = gzip_tar(collect_tree(stage))

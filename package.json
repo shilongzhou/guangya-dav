@@ -1,6 +1,6 @@
 {
   "name": "guangya-dav",
-  "version": "1.0.15",
+  "version": "1.0.19",
   "description": "光鸭云盘 WebDAV 挂载服务（飞牛 NAS 专用，302 直链解决 I/O 慢）",
   "repository": {
     "type": "git",

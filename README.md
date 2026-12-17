@@ -2,7 +2,7 @@
 
 本项目将光鸭云盘挂载为飞牛 NAS 上的 WebDAV 网络盘，重点解决 I/O 加载缓慢的问题。
 
-- **当前版本**：1.0.15（通用 `all` 包，x86 / ARM 通用）
+- **当前版本**：1.0.19（通用 `all` 包，x86 / ARM 通用）
 - **仓库**：https://github.com/shilongzhou/guangya-dav
 - **主要交付形态**：飞牛 FPK 应用包（桌面窗口 UI，手机号登录自动获取 Token）；Docker 方式作为备选保留在本文第四节。
 
@@ -58,7 +58,7 @@
 
 ### 1. 下载安装包
 
-取 `guangya-dav-1.0.15-all.fpk` 及其 `.sha256` 校验文件（仓库 Releases 若提供可直接下载；否则按文末「重新打包」用 `build_fpk.py` 自行生成）。**这是通用包**（`platform=all`），x86 与 ARM 通用，直接使用这一个即可，无需区分平台。
+取 `guangya-dav-1.0.19-all.fpk` 及其 `.sha256` 校验文件（仓库 Releases 若提供可直接下载；否则按文末「重新打包」用 `build_fpk.py` 自行生成）。**这是通用包**（`platform=all`），x86 与 ARM 通用，直接使用这一个即可，无需区分平台。
 
 ### 2. 安装
 
@@ -185,7 +185,7 @@ docker run -d --name guangya-dav --restart unless-stopped --network host \
 A：多半是没配 C 端 token。官方 OPEN-API 没有下载接口，必须配 `accessToken`。看 `/stats` 里 `consumer` 是否为 true。
 
 **Q：token 隔段时间失效？**
-A：填上 `refreshToken` 会自动续期。若要回写新 token 到文件，把 `refreshWriteBack` 设 true 并挂载 config 为可写（去掉 `:ro`）。
+A：填上 `refreshToken` 会自动续期；刷新出的新 token 默认会回写到配置文件（`refreshWriteBack` 缺省为 true），重启后仍用最新 token。只有在把 config 只读挂载（`:ro`）时才需要在配置里显式设 `refreshWriteBack: false`，此时刷新仅存内存、重启后会再走一次 401 续期（不影响使用，仅多一次请求）。
 
 **Q：播放器拖动卡顿？**
 A：确认 `mode=redirect`。若播放器不跟随 302，改成 `proxy`（会牺牲速度换兼容）。
@@ -199,7 +199,30 @@ A：调小 `dirTtlMs`，或重启容器清缓存。
 
 WebDAV 密码请勿使用默认值；`redirect` 模式下 CDN 直链是临时签名 URL，不会长期暴露。Basic 认证在内网使用即可，如需外网访问请配合反向代理 + HTTPS。
 
-## 九、文件结构
+## 九、版本管理与重新打包
+
+版本号**只有一个来源**：项目根目录 `package.json` 的 `version` 字段（`x.y.z`）。
+
+升级版本时**只需改这一处**，然后运行打包：
+
+```bash
+# 1. 只改 package.json 的 version（例如 1.0.16 → 1.0.17）
+# 2. 打包：build_fpk/ build_fpk.py 会自动把版本同步到所有"当前版本"位置
+python3 build_fpk.py
+```
+
+`build_fpk.py` 打包时自动同步以下位置，**无需手工修改**：
+
+- `fpk/app.guangyadav/manifest` 的 `version`
+- `fpk/app.guangyadav/app/package.json` 的 `version`（运行实例 UI 显示用）
+- 本文件「当前版本」行与两处安装包文件名
+- `FPK_INSTALL.md` 中的安装包文件名
+
+历史记录类内容（`TROUBLESHOOTING.md` 的版本表、`FPK_INSTALL.md` 的变更说明、测速报告中的历史版本号）是事实存档，**不会**被自动改写——新版本只在其末尾追加新条目。
+
+打包产物为 `dist/guangya-dav-<版本>-all.fpk` 及 `.sha256`，`platform=all` 通用包。
+
+## 十、文件结构
 
 ```
 guangya-dav/

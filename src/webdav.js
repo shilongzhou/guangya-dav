@@ -335,9 +335,11 @@ export class WebDAVHandler {
     const contentType = req.headers['content-type'] || 'application/octet-stream';
     const info = await this.cache.client.uploadBuffer(buf, name, parentId, contentType);
 
-    // 使父目录与该文件失效，下次 PROPFIND 重新拉列表
-    this.cache.invalidate(parent);
-    this.cache.invalidate(path);
+    // 使承载该文件的目录列表缓存与新文件节点失效，下次 PROPFIND 立即看到新文件。
+    // 必须用已解析的 parentNode 显式清 dirCache：旧的 invalidate(parent) 先把父节点
+    // 从 nodeCache 删掉，导致随后 invalidate(path) 找不到父 fileId，目录缓存不清 →
+    // 写入后新文件在缓存周期内不可见、DELETE 报 404（对齐 OpenList 写后立即可见）。
+    this.cache.invalidateAfterWrite(path, parentNode);
 
     const d = info?.data || info || {};
     const etag = d.md5 || d.gcid || '';
@@ -353,7 +355,8 @@ export class WebDAVHandler {
     const name = path.slice(path.lastIndexOf('/') + 1);
     const pnode = await this.cache.resolve(parent);
     await this.cache.client.createDir(name, pnode?.fileId === 'root' ? '' : pnode?.fileId || '');
-    this.cache.invalidate(parent);
+    // 同 PUT：显式用父节点清目录列表缓存，避免新建子目录在缓存周期内不可见
+    this.cache.invalidateAfterWrite(path, pnode);
     res.writeHead(201, { 'Content-Length': 0 });
     res.end();
   }

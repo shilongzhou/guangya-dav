@@ -31,6 +31,6 @@
   "prefetch": 0,
   "timeoutMs": 20000,
 
-  "_writeback": "token 刷新后是否回写本文件（容器内只读挂载时保持 false）",
-  "refreshWriteBack": false
+  "_writeback": "token 刷新后是否回写本文件（默认 true；容器内只读挂载时显式设 false）",
+  "refreshWriteBack": true
 }

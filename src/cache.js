@@ -145,7 +145,7 @@ export class MetaCache {
     const parentPath = MetaCache.parentPath(norm);
     const name = norm.slice(norm.lastIndexOf('/') + 1);
     const parent = await this.resolve(parentPath);
-    if (!parent.isDir) return null;
+    if (!parent || !parent.isDir) return null;
 
     const children = await this.children(parent.fileId === 'root' ? '' : parent.fileId);
     const found = children.find((c) => c.name === name);
@@ -204,6 +204,24 @@ export class MetaCache {
     const parent = MetaCache.parentPath(norm);
     const parentNode = this.nodeCache.get(parent);
     if (parentNode) this.dirCache.delete(parentNode.fileId === 'root' ? '' : parentNode.fileId);
+  }
+
+  /**
+   * 写操作后使「承载写入目标的目录列表缓存」与新节点失效。
+   * 与 invalidate() 的区别：直接接收调用方已解析好的 parentNode，不依赖它此刻
+   * 是否还在 nodeCache 中。PUT/MKCOL 若沿用 invalidate(parent) 先把父节点删掉，
+   * 随后的 invalidate(path) 就拿不到父 fileId → 目录列表缓存不清 → 新文件在
+   * 缓存周期内 PROPFIND 看不到、DELETE 报 404（只有 clearAll 才恢复）。
+   * @param {string} path 写入的文件/目录完整路径
+   * @param {object} parentNode 父目录节点（含 fileId）
+   */
+  invalidateAfterWrite(path, parentNode) {
+    const norm = MetaCache.normalizePath(path);
+    this.nodeCache.delete(norm);
+    const id = parentNode && parentNode.fileId !== 'root' ? parentNode.fileId : '';
+    this.dirCache.delete(id);
+    // 父目录节点自身也失效，使下次 resolve(parent) 重新走真实列表
+    this.nodeCache.delete(MetaCache.parentPath(norm));
   }
 
   /** 清空所有缓存（配置/token 变更时调用，确保用新凭证重新取数据） */

@@ -1,6 +1,6 @@
 # 光鸭云盘 DAV —— 飞牛 FPK 排障记录
 
-> 记录 1.0.0 → 1.0.15 版本演进过程中遇到的安装、鉴权、图标、DAV 连接、配置持久化、文件下载/上传、302 直连性能问题及修复方案。
+> 记录 1.0.0 → 1.0.16 版本演进过程中遇到的安装、鉴权、图标、DAV 连接、配置持久化、文件下载/上传、302 直连性能、token 刷新重试问题及修复方案。
 > 供后续维护参考，避免重复踩坑。**每次更新打包必须递增版本号**（用户约定）。
 > 排障前请先阅读官方文档：https://developer.fnnas.com/docs/guide/
 
@@ -190,6 +190,18 @@
 | 1.0.13 | 补齐上传链路字段白名单（对照 OpenList 官方驱动）：OSS 凭证顶层字段优先 + creds 回退、endpoint 回退补 https、上传完成改以 `data.fileId` 判据、支持秒传 code=156；refresh 识别 error 错误信封 |
 | 1.0.14 | manifest 的 `maintainer_url` / `distributor_url` 指向 GitHub 仓库地址 `https://github.com/shilongzhou/guangya-dav`（功能无变化，重新打包对齐版本号） |
 | 1.0.15 | 修复 302 直连：`Content-Length` 从文件大小改为 0（消除每次 GET 空等 keep-alive ~6s）；不再把 Range 塞进 CDN 签名 URL（恢复拖动播放 206）；实测 302 响应 6s→毫秒级、Range 200+0字节→206 |
+| 1.0.16 | 修复清缓存/token 过期后首次请求稳定 500：`#post()` 遇 401 刷新 token 后重建 `authorization` 头再重试（原来沿用旧 token 再次 401）；`MetaCache.resolve()` 补空值保护，避免父节点为 null 时读 `.isDir` 抛错 |
+| 1.0.17 | 修复写入后新文件在缓存周期内不可见/DELETE 404：`MetaCache.invalidateAfterWrite()` 用已解析的父节点 fileId 显式清目录列表缓存（PUT/MKCOL 调用），不再因先删父节点导致清缓存失效；token 更新对齐 OpenList 官方驱动：`refresh()` 加 singleflight 并发保护（并发 401 只刷一次，避免踩踏轮换的 refresh_token）、启用 `tokenExpiresAt` 请求前主动刷新（临近过期提前刷，不再只靠 401 兜底）并把过期时间持久化到 config、重启后仍生效 |
+| 1.0.18 | 修复两处持久化的 token 踩雷（1.0.17 的提前刷新会被悄悄抵消）：① `guard.sh` 的 `write_config` 全量重写 config.json 时补上 `tokenExpiresAt` 字段，飞牛配置回调（`config_callback`）不再抹掉过期时间；② `server.js` 的 `saveConfig` 改为仅在确实提交新凭证时才覆盖内存 token，只改 mode/allowWrite 等无关配置不再把 `refresh()` 刚刷出的新 token 回滚成磁盘旧值、也不再清空 `tokenExpiresAt`（热更新逻辑抽成纯函数 `src/credential.js`，含回归测试） |
+| 1.0.19 | 补齐剩余两处 token 踩雷：③ 短信登录 `persistSmsTokens` 改用统一的 `credentialPatch(client)` 落盘补丁，补上此前漏写的 `tokenExpiresAt`（与 refresh 回写共用，避免重启后退回 401 兜底），refresh 回写同时同步内存 cfg；④ `refreshWriteBack` 缺省由 false 改为 true（`server.js` loadConfig + `guard.sh` write_config + config.example + 文档同步），刷新的新 token 默认回写磁盘，仅只读挂载时显式设 false 才关闭 |
+
+## 问题 13：清缓存后首次请求 500 `无效token` / `Cannot read properties of null (reading 'isDir')`（1.0.16 修复）
+
+- **现象**：清缓存或 token 过期后，第一次 GET/PROPFIND 稳定返回 500；body 为 `HTTP 401 {"code":117,"msg":"无效token"}`（或列目录链路的 `isDir` 空指针）。之后重试即成功，第 3 次起走缓存 9ms。
+- **复测**（`bench_cold_get.py`，POST `/api/config` 传无效 mode 触发 clearAll 且不改配置）：清缓存后首次 API 调用 6/6 全部 500，预热/第 2 次起全部 302。
+- **根因**：`guangya.js` 的 `#consumerHeaders()` 在发请求前就把 `authorization: Bearer <旧token>` 固化进 headers；`#post()` 遇到 401 时虽调用 `refresh()` 更新了 `this.token`，但重试那行仍传同一个旧 `headers` 对象 → 用旧 token 重试再次 401 → 抛错。`isDir` 报错是同一首次失败在列目录链路的表现：`children()` 拿不到列表 → `resolve()` 的 `parent` 为 null → `cache.js` 第 148 行读 `parent.isDir` 空指针。
+- **修复**：① `#post()` 401 分支刷新后克隆 headers 并把 `authorization` 改为新 `Bearer token` 再重试；② `resolve()` 改为 `if (!parent || !parent.isDir) return null;`。
+- **验证**：升级后在飞牛实例验证「清缓存 → 首次 GET 直接 302」。
 
 ## 问题 12：302 直连慢（每次 GET 白等 6 秒）+ 拖动播放 0 字节（1.0.15 修复）
 

@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { GuangyaClient, normalizePhone } from './guangya.js';
 import { MetaCache } from './cache.js';
 import { WebDAVHandler } from './webdav.js';
+import { hasCredentialChange, applyCredentialChange, credentialPatch } from './credential.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -41,6 +42,7 @@ function loadConfig() {
     prefixTrim: file.prefixTrim ?? true,
     accessToken: env.ACCESS_TOKEN ?? file.accessToken ?? '',
     refreshToken: env.REFRESH_TOKEN ?? file.refreshToken ?? '',
+    tokenExpiresAt: Number(file.tokenExpiresAt ?? 0),
     clientId: env.CLIENT_ID ?? file.clientId ?? '',
     clientSecret: env.CLIENT_SECRET ?? file.clientSecret ?? '',
     dirTtlMs: Number(file.dirTtlMs ?? 5 * 60 * 1000),
@@ -48,7 +50,7 @@ function loadConfig() {
     nodeTtlMs: Number(file.nodeTtlMs ?? 30 * 60 * 1000),
     prefetch: Number(file.prefetch ?? 0),
     timeoutMs: Number(file.timeoutMs ?? 20000),
-    refreshWriteBack: file.refreshWriteBack ?? false,
+    refreshWriteBack: file.refreshWriteBack ?? true,   // 缺省开启回写；显式 false 才关闭（只读挂载时手动关）
   };
   cfg.configPath = cfgPath;
   return cfg;
@@ -80,9 +82,10 @@ function loadVersion() {
 }
 const APP_VERSION = loadVersion();
 
-// token 刷新后可选回写配置文件，避免重启后又用旧 token
+// token 刷新后回写配置文件，避免重启后又用旧 token。
+// 默认开启（refreshWriteBack !== false）；config 只读挂载失败时仅告警，不影响运行。
 function writeBackTokens(tokens) {
-  if (!cfg.refreshWriteBack) return;
+  if (cfg.refreshWriteBack === false) return;
   try {
     let data = {};
     if (fs.existsSync(cfg.configPath)) {
@@ -90,7 +93,12 @@ function writeBackTokens(tokens) {
     }
     data.accessToken = tokens.accessToken;
     if (tokens.refreshToken) data.refreshToken = tokens.refreshToken;
+    if (tokens.expiresAt) data.tokenExpiresAt = tokens.expiresAt;
     persistConfig(data);
+    // 同步内存 cfg，避免 UI 展示的掩码 token / 后续 saveConfig 基准与最新凭证不一致
+    cfg.accessToken = tokens.accessToken;
+    if (tokens.refreshToken) cfg.refreshToken = tokens.refreshToken;
+    if (tokens.expiresAt) cfg.tokenExpiresAt = tokens.expiresAt;
     console.log('[auth] access_token 已回写 config.json', new Date().toISOString());
   } catch (e) {
     console.error('[auth] token 回写失败:', e.message);
@@ -100,6 +108,7 @@ function writeBackTokens(tokens) {
 const client = new GuangyaClient({
   accessToken: cfg.accessToken,
   refreshToken: cfg.refreshToken,
+  tokenExpiresAt: cfg.tokenExpiresAt,
   clientId: cfg.clientId,
   clientSecret: cfg.clientSecret,
   timeoutMs: cfg.timeoutMs,
@@ -140,13 +149,13 @@ function maskPhone(p) {
 
 /** 短信登录成功后固化 token：写 config.json + 同步内存 + 清缓存，无需重启 */
 function persistSmsTokens() {
-  cfg.accessToken = client.token || '';
-  if (client.refreshToken) cfg.refreshToken = client.refreshToken;
+  // 与 refresh 回写共用同一补丁，确保 tokenExpiresAt 也落盘（否则重启后退回 401 兜底）
+  const patch = credentialPatch(client);
+  Object.assign(cfg, patch);
   try {
     let disk = {};
     if (fs.existsSync(cfg.configPath)) disk = JSON.parse(fs.readFileSync(cfg.configPath, 'utf8'));
-    disk.accessToken = cfg.accessToken;
-    if (client.refreshToken) disk.refreshToken = client.refreshToken;
+    Object.assign(disk, patch);
     persistConfig(disk);
   } catch (e) {
     console.error('[login] token 持久化失败:', e.message);
@@ -279,26 +288,32 @@ async function saveConfig(req, res) {
   }
   // 只有端口「值真正改变」才需要重启；仅带上未变的端口不应提示重启
   const portChanged = changed.port !== undefined && changed.port !== cfg.port;
+  // 是否提交了真实的新凭证（掩码占位符已在上面剔除，故 changed 里出现即为真值）
+  const tokenReplaced = hasCredentialChange(changed);
   // 合并写回 config.json（保留其它字段）
   try {
     let disk = {};
     if (fs.existsSync(cfg.configPath)) disk = JSON.parse(fs.readFileSync(cfg.configPath, 'utf8'));
     for (const [k, v] of Object.entries(changed)) { disk[k] = v; cfg[k] = v; }
+    // 换了凭证就把持久化的过期时间归零，便于请求前走刷新重新计算
+    if (tokenReplaced) { disk.tokenExpiresAt = 0; cfg.tokenExpiresAt = 0; }
     persistConfig(disk);
   } catch (e) {
     return send(res, 500, { ok: false, error: '写入配置失败: ' + e.message });
   }
   // 热更新运行中的实例（无需重启；改端口需重启才生效）
-  client.token = cfg.accessToken;
-  client.refreshToken = cfg.refreshToken;
-  client.tokenExpiresAt = 0;
+  // 关键：只有确实提交了新凭证时才覆盖 client 内存中的 token。
+  // 否则（例如只改 mode/allowWrite）必须保留 refresh() 刚刷出的新 token，
+  // 不能无条件用磁盘里的旧 cfg.accessToken 回滚，也不能清掉 tokenExpiresAt，
+  // 否则提前刷新失效、又退回"每次访问 401 才刷新"的老问题。
+  applyCredentialChange({ client, cfg, changed });
   client.clientId = cfg.clientId;
   client.clientSecret = cfg.clientSecret;
   dav.password = cfg.password;
   dav.user = cfg.user;
   dav.mode = cfg.mode;
   dav.allowWrite = cfg.allowWrite;
-  cache.clearAll?.();
+  if (tokenReplaced) cache.clearAll?.();
   console.log('[config] 配置已更新', Object.keys(changed).join(',') || '(无变更)', new Date().toISOString());
   return send(res, 200, {
     ok: true,

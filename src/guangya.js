@@ -84,12 +84,18 @@ export class GuangyaError extends Error {
  * @param {number} [cfg.netRetries]   仅网络层错误重试次数
  */
 export class GuangyaClient {
+  // 并发刷新保护（对齐 OpenList 官方驱动的 refreshMu）：同一时刻只允许一次
+  // refresh 在飞，其余请求共享同一个 Promise。光鸭 refresh_token 可能一次性
+  // 轮换，多个请求各自刷新会互相踩踏，导致"每次访问文件 token 失败"。
+  #refreshInflight = null;
+
   constructor(cfg = {}) {
     this.token = cfg.accessToken || '';
     this.refreshToken = cfg.refreshToken || '';
     this.clientId = cfg.clientId || '';
     this.clientSecret = cfg.clientSecret || '';
-    this.tokenExpiresAt = 0;
+    // 持久化过的过期时间（秒级 unix 时间戳）；0 表示未知，靠 401 兜底刷新
+    this.tokenExpiresAt = Number(cfg.tokenExpiresAt || 0);
     this.deviceId = did();
     this.nonce = did();
     this.timeoutMs = cfg.timeoutMs || 20000;
@@ -163,9 +169,40 @@ export class GuangyaClient {
     };
   }
 
+  /**
+   * 请求前确保 C 端 token 有效（对齐 OpenList ensureAccessToken + 提前刷新）。
+   * - token 为空但有 refresh_token：先刷新；
+   * - tokenExpiresAt 已知且距到期不足 60s：提前刷新，避免用到过期 token 才 401。
+   * 只对带 Bearer 的 consumer 请求生效，account/openapi 请求不触发。
+   * 并发合并由 #refreshSingleflight 保证，不会重复刷新。
+   */
+  async #ensureFreshToken(headers) {
+    if (!headers || typeof headers.authorization !== 'string') return headers;
+    if (!headers.authorization.startsWith('Bearer ')) return headers;
+    if (!this.refreshToken) return headers;
+    const nearExpiry = this.tokenExpiresAt > 0 &&
+      this.tokenExpiresAt * 1000 - Date.now() < 60 * 1000;
+    if (this.token && !nearExpiry) return headers;
+    await this.#refreshSingleflight();
+    return { ...headers, authorization: `Bearer ${this.token}` };
+  }
+
+  /** singleflight 刷新：并发请求共享一次 refresh，结果写回 token 并持久化 */
+  #refreshSingleflight() {
+    if (!this.#refreshInflight) {
+      this.#refreshInflight = this.refresh().finally(() => { this.#refreshInflight = null; });
+    }
+    return this.#refreshInflight;
+  }
+
   async #post(url, body, headers, { allowRefresh = true, retries = this.netRetries } = {}) {
     const NET = ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT'];
     let lastErr;
+    // 请求前主动确保 token 新鲜，减少"带过期 token 发请求→401→刷新→重试"的往返。
+    // 用 allowRefresh 兜住刷新接口自身，避免递归。
+    if (allowRefresh && headers && String(headers.authorization || '').startsWith('Bearer ')) {
+      headers = await this.#ensureFreshToken(headers);
+    }
     for (let attempt = 0; attempt <= retries; attempt++) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
@@ -182,8 +219,17 @@ export class GuangyaClient {
         try { json = text ? JSON.parse(text) : {}; } catch { json = { raw: text }; }
 
         if (res.status === 401 && allowRefresh && this.refreshToken) {
-          await this.refresh();
-          return this.#post(url, body, headers, { allowRefresh: false });
+          // 并发请求共享一次刷新（singleflight），避免各自 refresh 踩踏轮换的
+          // refresh_token。刷新成功后 tokenExpiresAt 会更新，后续请求走提前刷新。
+          await this.#refreshSingleflight();
+          // refresh() 已更新 this.token；重试必须重建鉴权头，不能沿用调用方
+          // 预先构造的 headers（里面的 authorization 还是旧 token）——否则用旧
+          // token 重试会再次 401，导致 token 过期/清缓存后首次请求直接抛 HTTP 401。
+          const retryHeaders = { ...headers };
+          if (Object.prototype.hasOwnProperty.call(retryHeaders, 'authorization')) {
+            retryHeaders.authorization = `Bearer ${this.token}`;
+          }
+          return this.#post(url, body, retryHeaders, { allowRefresh: false });
         }
         if (!res.ok) {
           throw new GuangyaError(`HTTP ${res.status}: ${String(text).slice(0, 200)}`, {
