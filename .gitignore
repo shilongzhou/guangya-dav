@@ -1,0 +1,28 @@
+# 真实凭证配置（只提交 config.example.json）
+config.json
+*.local.json
+
+# GitHub Personal Access Token（推送脚本读取，绝不入库）
+.pat.txt
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# rclone 远程配置含 WebDAV 密码，用示例文件替代
+rclone-audio/rclone.conf
+
+# 打包临时目录与旧版构建产物
+.gy_stage/
+dist/
+
+# FPK 打包源目录（本地保留用于打包，不推送到 GitHub；打包时从 src/ 等源码重新组装）
+fpk/app.guangyadav/
+
+# 系统/编辑器
+.DS_Store
+*.swp
+node_modules/
+
+# 运行时可能生成的日志
+*.log

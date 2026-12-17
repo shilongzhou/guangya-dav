@@ -1,0 +1,21 @@
+{
+  "name": "guangya-dav",
+  "version": "1.0.15",
+  "description": "光鸭云盘 WebDAV 挂载服务（飞牛 NAS 专用，302 直链解决 I/O 慢）",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shilongzhou/guangya-dav.git"
+  },
+  "homepage": "https://github.com/shilongzhou/guangya-dav#readme",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "check": "node --check src/guangya.js && node --check src/cache.js && node --check src/webdav.js && node --check src/server.js",
+    "test": "node test/smoke.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

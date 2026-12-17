@@ -1,0 +1,16 @@
+[Unit]
+Description=Guangya cloud music mount (rclone VFS cache full)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/vol1/1000/guangya-dav/rclone-audio/mount-guagya-audio.sh
+Restart=on-failure
+RestartSec=10
+# 卸载时优雅释放 FUSE
+ExecStop=/bin/fusermount -uz /vol1/1000/guangya_music
+
+[Install]
+WantedBy=multi-user.target

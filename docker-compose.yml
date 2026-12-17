@@ -1,0 +1,23 @@
+services:
+  guangya-dav:
+    image: guangya-dav:latest
+    build: .
+    container_name: guangya-dav
+    restart: unless-stopped
+    # host 网络：飞牛本机远程挂载走 127.0.0.1，少一层 NAT，I/O 更稳
+    network_mode: host
+    environment:
+      TZ: Asia/Shanghai
+      PORT: 5246
+      WEBDAV_USER: guangya
+      WEBDAV_PASSWORD: guangya123
+      GY_MODE: redirect            # redirect=直连CDN(快) / proxy=本地转发(兼容)
+      # ===== 二选一或都填 =====
+      # C 端 token（只读挂载必须，用于取下载直链）—— 从 config.json 或这里注入
+      ACCESS_TOKEN: ${ACCESS_TOKEN:-}
+      REFRESH_TOKEN: ${REFRESH_TOKEN:-}
+      # 官方 OPEN-API 凭证（可选，用于列目录/详情）
+      CLIENT_ID: ${CLIENT_ID:-}
+      CLIENT_SECRET: ${CLIENT_SECRET:-}
+    volumes:
+      - ./config.json:/app/config.json:ro

@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>光鸭云盘 DAV</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" type="image/png" href="images/icon_64.png">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-mark" src="images/icon_64.png" alt="光鸭云盘">
+        <div class="brand-text">
+          <strong>光鸭云盘 DAV 挂载</strong>
+          <small>302 直连 CDN · 三层缓存 · 通用读写</small>
+        </div>
+      </div>
+      <button id="refreshBtn" class="btn">刷新状态</button>
+    </header>
+
+    <main class="content">
+      <!-- 短信登录：自动获取 token，省去 F12 找 token -->
+      <section class="card login-card">
+        <div class="card-head">
+          <h3>手机号登录（自动获取 Token）</h3>
+          <span class="hint-inline">推荐：登录后自动保存 Access / Refresh Token，无需 F12 手动找</span>
+        </div>
+        <form id="loginForm" autocomplete="off">
+          <div class="form-grid">
+            <label class="field">
+              <span>手机号 <b>*</b></span>
+              <input type="tel" id="login_phone" placeholder="13800138000，或 +86 13800138000">
+              <em id="login_phoneHint">仅用于接收光鸭官方短信验证码</em>
+            </label>
+            <label class="field">
+              <span>短信验证码 <b>*</b></span>
+              <input type="text" id="login_code" inputmode="numeric" placeholder="收到后填写">
+              <em>先点「发送验证码」，5 分钟内有效</em>
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="button" class="btn" id="sendCodeBtn">发送验证码</button>
+            <button type="submit" class="btn primary" id="loginBtn">登录并自动保存 Token</button>
+            <span class="hint-inline" id="loginHint">下方「应用配置」保留手动填写，作为备用方式</span>
+          </div>
+        </form>
+      </section>
+
+      <!-- 配置区（token 等在此填写，保存即时生效） -->
+      <section class="card config-card">
+        <div class="card-head">
+          <h3>应用配置</h3>
+          <span class="hint-inline">带 <b>*</b> 为必填；保存后立即生效，改端口需停用再启用</span>
+        </div>
+        <form id="configForm" autocomplete="off">
+          <div class="form-grid">
+            <label class="field">
+              <span>Access Token <b>*</b></span>
+              <input type="password" id="cfg_accessToken" placeholder="Bearer 后面的那串 token（下载必需）">
+              <em id="hint_accessToken"></em>
+            </label>
+            <label class="field">
+              <span>Refresh Token</span>
+              <input type="password" id="cfg_refreshToken" placeholder="可留空，用于自动续期">
+              <em id="hint_refreshToken"></em>
+            </label>
+            <label class="field">
+              <span>WebDAV 密码 <b>*</b></span>
+              <input type="text" id="cfg_password" placeholder="挂载时填写的密码">
+              <em>用户名固定 guangya</em>
+            </label>
+            <label class="field">
+              <span>服务端口</span>
+              <input type="number" id="cfg_port" min="1024" max="65535" placeholder="5246">
+              <em>改端口需停用再启用应用</em>
+            </label>
+            <label class="field">
+              <span>下载模式</span>
+              <select id="cfg_mode">
+                <option value="redirect">直连 CDN（最快，推荐）</option>
+                <option value="proxy">本地转发（兼容老播放器，较慢）</option>
+              </select>
+              <em>redirect 让飞牛直连光鸭 CDN 拉流</em>
+            </label>
+            <label class="field">
+              <span>写入权限</span>
+              <select id="cfg_allowWrite">
+                <option value="true">开启读写（可上传/建目录/删除）</option>
+                <option value="false">只读（更安全）</option>
+              </select>
+              <em>写操作同样需要 Access Token</em>
+            </label>
+            <label class="field">
+              <span>OPEN-API Client ID <i class="opt">可选</i></span>
+              <input type="text" id="cfg_clientId" placeholder="官方开放平台申请的 client_id">
+              <em id="hint_clientId">仅增强列目录；不配不影响使用</em>
+            </label>
+            <label class="field">
+              <span>OPEN-API Client Secret <i class="opt">可选</i></span>
+              <input type="password" id="cfg_clientSecret" placeholder="可留空，官方开放平台的 client_secret">
+              <em id="hint_clientSecret">官方 API 无下载接口，下载仍靠 C 端 Token</em>
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn primary" id="saveBtn">保存配置</button>
+            <span class="hint-inline">推荐用上方「手机号登录」自动获取；手动填写仅作备用（Bearer 后面的字符串）</span>
+          </div>
+        </form>
+      </section>
+
+      <div class="grid">
+        <section class="card">
+          <h3>运行状态</h3>
+          <div id="statusBadge" class="badge">检测中…</div>
+          <div class="row"><span>运行时长</span><b id="uptime">—</b></div>
+          <div class="row"><span>下载模式</span><b id="mode">—</b></div>
+          <div class="row"><span>写操作</span><b id="write">—</b></div>
+        </section>
+
+        <section class="card">
+          <h3>鉴权</h3>
+          <div class="row"><span>C 端 Token</span><b id="consumer">—</b></div>
+          <div class="row"><span>OPEN-API</span><b id="openapi">—</b></div>
+          <p class="hint" id="authHint"></p>
+        </section>
+
+        <section class="card">
+          <h3>缓存</h3>
+          <div class="row"><span>目录条目</span><b id="dirSize">—</b></div>
+          <div class="row"><span>目录命中</span><b id="dirHits">—</b></div>
+          <div class="row"><span>直链缓存</span><b id="urlSize">—</b></div>
+          <div class="row"><span>节点缓存</span><b id="nodeSize">—</b></div>
+        </section>
+      </div>
+
+      <section class="card">
+        <h3>挂载信息</h3>
+        <div class="row"><span>WebDAV 地址</span><b id="davUrl">—</b></div>
+        <div class="row"><span>用户名</span><b id="davUser">—</b></div>
+        <div class="row"><span>路径</span><b id="davPath">—</b></div>
+        <p class="hint">在飞牛「设置 → 远程挂载 → WebDAV」中使用以上信息；音频挂载建议配合 rclone VFS cache。</p>
+      </section>
+
+      <p class="foot" id="foot">光鸭云盘 DAV 挂载 · 仅供个人合法使用</p>
+    </main>
+  </div>
+
+  <!-- 右下角版本号 -->
+  <div id="versionTag" class="version-tag">v—</div>
+  <div id="toast" class="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>

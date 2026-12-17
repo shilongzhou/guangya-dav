@@ -1,0 +1,6 @@
+[guangya]
+type = webdav
+url = http://127.0.0.1:5246/dav
+vendor = other
+user = guangya
+pass = 改成你的WebDAV密码
